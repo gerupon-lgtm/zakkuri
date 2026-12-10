@@ -1,7 +1,7 @@
 // ざっくり地積 試作α（ZC-0.1.x）。画面の状態管理・描画・操作
 import { APP_VERSION } from "../version.js";
 import { compute, resolveRef } from "../core/compute.js";
-import { snapAngle } from "../core/adjust.js";
+import { snapAngle, collinearCandidates } from "../core/adjust.js";
 import { flip, diagonals, innerEdges } from "../core/triangulate.js";
 import { CHIMOKU } from "../core/chimoku.js";
 import { cmText, cm2ToM2Text } from "../core/sansha.js";
@@ -276,7 +276,9 @@ function angleHtml(id) {
 function angleBulkHtml() {
   const k = S.w.vertices.filter((v) => Number.isFinite(v.angleDeg)).length;
   return `<h4>角度の補正</h4><p class="note">手でなぞると直角でも少しずれます。角度を指定した頂点は、その角度になるよう位置を直して求積します（画像の上の頂点は動きません）。${k ? `今 ${k} か所に指定しています。` : ""}</p>
-   <div class="row"><button class="btn sm" data-act="angleBulk" data-v="90">90°に近い角（±${ANGLE_NEAR}°）をすべて90°に</button><button class="btn sm" data-act="angleBulk" data-v="all">すべての角を15°単位に</button>${k ? `<button class="btn sm" data-act="angleBulk" data-v="clear">指定をすべて外す</button>` : ""}</div>`;
+   <div class="row"><button class="btn sm" data-act="angleBulk" data-v="90">90°に近い角（±${ANGLE_NEAR}°）をすべて90°に</button><button class="btn sm" data-act="angleBulk" data-v="all">すべての角を15°単位に</button>${k ? `<button class="btn sm" data-act="angleBulk" data-v="clear">指定をすべて外す</button>` : ""}</div>
+   <p class="note">離れた辺どうしが本当は一直線のとき（L字の内側の角から延びる線など）は、そろえると三斜がシンプルになります。${S.w.collinear?.length ? `今 ${S.w.collinear.length} 組をそろえています。` : ""}</p>
+   <div class="row"><button class="btn sm" data-act="lineBulk" data-v="on">一直線に近い辺をそろえる</button>${S.w.collinear?.length ? `<button class="btn sm" data-act="lineBulk" data-v="off">そろえを外す</button>` : ""}</div>`;
 }
 const ANGLE_NEAR = 5; // 【想定】「90°に近い」とみなす差
 // --- ④ 基準
@@ -313,7 +315,7 @@ function resultHtml() {
   const methodText = sc.method === "area" ? "面積基準で縮尺を算出" : `辺の長さ（${sc.usedLengths}本）を基準に縮尺を算出`;
   const an = S.w.anisotropic ? (sc.aniso.ok ? `縦横別：横 ${(sc.sx * 1000).toFixed(3)} ／ 縦 ${(sc.sy * 1000).toFixed(3)} mm/px（比 ${fmtPct((sc.sx / sc.sy - 1) * 100)}）` : MSG.ANISO_INSUFFICIENT) : "";
   const warn = C.warnings.filter((x) => ["ANISO_LARGE_RATIO", "ADJUST_INCONSISTENT", "ADJUST_BROKE_SHAPE", "ANGLE_SUM_MISMATCH"].includes(x)).map((x) => `<div class="msg warn">${MSG[x]}</div>`).join("");
-  const adj = C.adjust && !C.adjust.code ? `<div>求積：${[C.adjust.count ? `入力した長さ（${C.adjust.count}本）` : "", C.adjust.angles ? `指定した角度（${C.adjust.angles}か所）` : ""].filter(Boolean).join("と")}に合わせて頂点を調整（最大 ${roundHalfUp(C.adjust.maxMove * 100, 1).toFixed(1)}cm）</div>` : "";
+  const adj = C.adjust && !C.adjust.code ? `<div>求積：${[C.adjust.count ? `入力した長さ（${C.adjust.count}本）` : "", C.adjust.angles ? `指定した角度（${C.adjust.angles}か所）` : "", C.adjust.lines ? `そろえた辺（${C.adjust.lines}組）` : ""].filter(Boolean).join("と")}に合わせて頂点を調整（最大 ${roundHalfUp(C.adjust.maxMove * 100, 1).toFixed(1)}cm）</div>` : "";
   const areaRow = sc.refs.find((r) => r.kind === "area");
   return `<div class="result"><div><b>${methodText}</b></div>
    <div>公図の推定縮尺：${C.paperDen ? `約 1/${Math.round(C.paperDen)}` : "—（②で用紙を選ぶと表示）"}</div>
@@ -639,6 +641,13 @@ $app.addEventListener("click", async (e) => {
     case "vDel": { const id = S.sel.id; S.sel = null; return edit((w) => { w.vertices = w.vertices.filter((v) => v.id !== id); w.refs.lengths = w.refs.lengths.filter((r) => r.v1 !== id && r.v2 !== id); w.triangles = null; if (w.vertices.length < 3) w.closed = false; }); }
     case "vIns": S.insertAfter = S.sel.id; return render();
     case "vAngle": { const id = S.sel.id, v = t.dataset.v; return edit((w) => { const x = w.vertices.find((q) => q.id === id); if (v === "") delete x.angleDeg; else x.angleDeg = Number(v); }); }
+    case "lineBulk": {
+      if (t.dataset.v === "off") return edit((w) => { delete w.collinear; });
+      const P = S.C.real; if (!P) { S.msg = { text: "④で辺の長さか面積を入れて縮尺が出てから使えます" }; return render(); }
+      const ids = S.w.vertices.map((v) => v.id), c = collinearCandidates(P);
+      if (!c.length) { S.msg = { text: "一直線に近い辺の組は見つかりませんでした" }; return render(); }
+      S.msg = { text: `${c.length} 組の辺を一直線にそろえました（${c.map((x) => `辺${x.a + 1}–${x.b + 1} と 辺${x.c + 1}–${x.d + 1}`).join("、")}）` };
+      return edit((w) => { w.collinear = c.map((x) => [ids[x.a], ids[x.b], ids[x.c], ids[x.d]]); }); }
     case "angleBulk": { const v = t.dataset.v, A = S.w.vertices.map((_, i) => imgAngle(i));
       return edit((w) => w.vertices.forEach((x, i) => {
         if (v === "clear") delete x.angleDeg;

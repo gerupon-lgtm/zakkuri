@@ -40,11 +40,12 @@ function solve(A, b) {
  * @param {{x,y}[]} p0 画像から求めた実座標（m）
  * @param {{i:number, j:number, L:number}[]} cons 頂点番号の組と、入力した長さ（m）
  * @param {{k:number, deg:number}[]} angles 頂点番号と、指定した内角（度）。角度も、長さと同じく強い重みでほぼ厳密に満たす
+ * @param {{a:number, b:number, c:number, d:number}[]} lines 一直線にそろえる辺の組（辺 a-b の延長の上に、頂点 c・d を乗せる）
  * @returns {{pts:{x,y}[], maxMove:number, maxResidual:number, maxAngleResidual:number, code?:string}}
  */
-export function adjustToLengths(p0, cons, angles = []) {
+export function adjustToLengths(p0, cons, angles = [], lines = []) {
   const n = p0.length;
-  if (!cons.length && !angles.length) return { pts: p0.map((p) => ({ ...p })), maxMove: 0, maxResidual: 0, maxAngleResidual: 0 };
+  if (!cons.length && !angles.length && !lines.length) return { pts: p0.map((p) => ({ ...p })), maxMove: 0, maxResidual: 0, maxAngleResidual: 0 };
   const sgn = Math.sign(p0.reduce((s, p, i) => { const q = p0[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0)) || 1;
   const Lm = p0.reduce((s, p, i) => s + Math.hypot(p0[(i + 1) % n].x - p.x, p0[(i + 1) % n].y - p.y), 0) / n || 1;
   const W_ANGLE = W_LENGTH * Lm * Lm; // 角度（ラジアン）の差を、長さと同じくらいの強さで効かせる
@@ -64,6 +65,13 @@ export function adjustToLengths(p0, cons, angles = []) {
       const J = ids.map((q) => { const s = x[q]; x[q] = s + h; const rp = angRes(x, k, deg); x[q] = s - h; const rm = angRes(x, k, deg); x[q] = s; return wrap(rp - rm) / (2 * h); });
       for (let a = 0; a < 6; a++) { g[ids[a]] += W_ANGLE * J[a] * r; for (let b = 0; b < 6; b++) N[ids[a]][ids[b]] += W_ANGLE * J[a] * J[b]; }
     }
+    for (const { a, b, c, d } of lines) for (const q of [c, d]) { // 頂点 q と、直線 a-b との距離（符号つき）
+      const ids = [a, b, q].flatMap((m) => [2 * m, 2 * m + 1]);
+      const res = () => { const ax = x[2 * a], ay = x[2 * a + 1], bx = x[2 * b], by = x[2 * b + 1], L = Math.hypot(bx - ax, by - ay) || 1e-12; return ((bx - ax) * (x[2 * q + 1] - ay) - (by - ay) * (x[2 * q] - ax)) / L; };
+      const r = res(), h = 1e-7 * Lm;
+      const J = ids.map((k) => { const s = x[k]; x[k] = s + h; const rp = res(); x[k] = s - h; const rm = res(); x[k] = s; return (rp - rm) / (2 * h); });
+      for (let i = 0; i < 6; i++) { g[ids[i]] += W_LENGTH * J[i] * r; for (let j = 0; j < 6; j++) N[ids[i]][ids[j]] += W_LENGTH * J[i] * J[j]; }
+    }
     const dlt = solve(N, g.map((v) => -v)); if (!dlt) break;
     let mx = 0; for (let k = 0; k < 2 * n; k++) { x[k] += dlt[k]; mx = Math.max(mx, Math.abs(dlt[k])); }
     if (mx < 1e-10) break;
@@ -71,6 +79,27 @@ export function adjustToLengths(p0, cons, angles = []) {
   const pts = [...Array(n).keys()].map((k) => ({ x: x[2 * k], y: x[2 * k + 1] }));
   const maxMove = Math.max(...pts.map((p, k) => Math.hypot(p.x - p0[k].x, p.y - p0[k].y)));
   const maxResidual = Math.max(0, ...cons.map(({ i, j, L }) => Math.abs(Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) - L)));
+  const lineDist = (a, b, q) => { const L = Math.hypot(pts[b].x - pts[a].x, pts[b].y - pts[a].y) || 1e-12; return Math.abs((pts[b].x - pts[a].x) * (pts[q].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[q].x - pts[a].x)) / L; };
+  const maxLineResidual = Math.max(0, ...lines.flatMap(({ a, b, c, d }) => [lineDist(a, b, c), lineDist(a, b, d)]));
   const maxAngleResidual = Math.max(0, ...angles.map(({ k, deg }) => Math.abs(angRes(x, k, deg)) * 180 / Math.PI));
-  return { pts, maxMove, maxResidual, maxAngleResidual, ...(maxResidual > TOL_M || maxAngleResidual > TOL_DEG ? { code: "ADJUST_INCONSISTENT" } : {}) };
+  return { pts, maxMove, maxResidual, maxAngleResidual, maxLineResidual, ...(maxResidual > TOL_M || maxAngleResidual > TOL_DEG || maxLineResidual > TOL_M ? { code: "ADJUST_INCONSISTENT" } : {}) };
+}
+
+/**
+ * 一直線にそろえる候補（F-021）: 向きが同じで（外周を回る向き）、ほぼ平行（3°以内）、ずれが小さい（2辺の端から端までの長さの3%以内、かつ30cm以内）辺の組。
+ * 隣り合う辺どうしは対象外（それは角度の指定で扱う）。pts は実座標（m）【想定: 3°・3%・30cm】
+ */
+export function collinearCandidates(pts) {
+  const n = pts.length, out = [];
+  const dir = (i) => { const a = pts[i], b = pts[(i + 1) % n]; const L = Math.hypot(b.x - a.x, b.y - a.y); return L ? { x: (b.x - a.x) / L, y: (b.y - a.y) / L, L } : null; };
+  for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+    if (i === 0 && j === n - 1) continue;
+    const u = dir(i), v = dir(j); if (!u || !v) continue;
+    if (u.x * v.x + u.y * v.y < Math.cos(3 * Math.PI / 180)) continue; // 同じ向きで3°以内
+    const a = pts[i], off = (p) => Math.abs(u.x * (p.y - a.y) - u.y * (p.x - a.x));
+    const span = Math.max(...[pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]].flatMap((p) => [pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n]].map((q) => Math.hypot(p.x - q.x, p.y - q.y))));
+    const o = Math.max(off(pts[j]), off(pts[(j + 1) % n]));
+    if (o <= Math.min(0.3, span * 0.03)) out.push({ a: i, b: (i + 1) % n, c: j, d: (j + 1) % n });
+  }
+  return out;
 }

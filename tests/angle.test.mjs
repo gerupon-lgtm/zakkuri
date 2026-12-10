@@ -47,3 +47,23 @@ test("compute: 三斜のモード。L字（直角）で「誤差が少ない」�
   assert.ok(Math.abs(a.sansha.diff) <= Math.abs(s.sansha.diff) + 1e-9);
   assert.ok(Math.abs(a.sansha.T / 20000 - 55) < 0.005, `${a.sansha.T}`);
 });
+
+import { collinearCandidates } from "../src/core/adjust.js";
+test("一直線にそろえる（F-021）: なぞってずれたL字（長方形2つ）も、角を90°にして離れた辺をそろえると、三斜が長方形ごとの2分割（4つ）になる", () => {
+  const s = 0.02, pts = [[0, 0], [5, 0], [5, 2], [8, 2], [8, 7], [5, 7], [5, 8], [0, 8]];
+  const jit = [[2, -1], [1, 2], [-2, 1], [2, 2], [0, -2], [3, 0], [-2, 2], [1, 1]]; // 1px＝2cm のなぞりのずれ
+  const w = { image: { width: 1000, height: 1000 }, rectify: { enabled: false }, closed: true, chimoku: "宅地", anisotropic: false, triangles: null,
+    vertices: pts.map(([x, y], i) => ({ id: `v${i}`, x: 50 + x / s + jit[i][0], y: 50 + y / s + jit[i][1] })),
+    refs: { lengths: [{ id: "r0", v1: "v0", v2: "v1", lengthM: 5 }], area: { valueM2: null } }, drawing: {} };
+  const c0 = compute(w); assert.equal(c0.tris.length, 6); // なぞったままだと細かく分かれる
+  w.vertices.forEach((v, i) => { v.angleDeg = snapAngle(c0.anglesImg[i]); });
+  const c1 = compute(w); assert.equal(c1.tris.length, 6); // 角だけでは、離れた辺（辺2–3と辺6–7）が一直線にならない
+  const cand = collinearCandidates(c1.real);
+  assert.deepEqual(cand.map((x) => [x.a, x.b, x.c, x.d]), [[1, 2, 5, 6]]);
+  w.collinear = cand.map((x) => [x.a, x.b, x.c, x.d].map((k) => `v${k}`));
+  const c2 = compute(w);
+  assert.equal(c2.adjust.code, undefined); assert.equal(c2.adjust.lines, 1);
+  assert.equal(c2.tris.length, 4);
+  // 細い長方形の向かい合う辺（向きが逆）は候補にしない
+  assert.equal(collinearCandidates([[0, 0], [10, 0], [10, 0.2], [0, 0.2]].map(([x, y]) => ({ x, y }))).length, 0);
+});

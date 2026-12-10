@@ -61,13 +61,15 @@ export function compute(work) {
   const idx = new Map(work.vertices.map((v, i) => [v.id, i]));
   const cons = work.refs.lengths.filter((r) => r.v1 && r.v2 && idx.has(r.v1) && idx.has(r.v2) && r.v1 !== r.v2).map((r) => ({ i: idx.get(r.v1), j: idx.get(r.v2), L: r.lengthM }));
   const angles = work.vertices.map((v, k) => (Number.isFinite(v.angleDeg) ? { k, deg: v.angleDeg } : null)).filter(Boolean);
+  // 一直線にそろえる辺の組（F-021）。頂点のidで持つ（頂点を足しても崩れないように）
+  const lines = (work.collinear ?? []).map((c) => ({ a: idx.get(c[0]), b: idx.get(c[1]), c: idx.get(c[2]), d: idx.get(c[3]) })).filter((l) => [l.a, l.b, l.c, l.d].every((v) => v != null));
   out.anglesImg = interiorAngles(out.real); // 画像から求めた内角（調整する前）
   out.adjustable = cons.length > 0;
   const useLen = work.lengthMode === "input" && cons.length;
   if (angles.length === out.real.length && Math.abs(angles.reduce((s, a) => s + a.deg, 0) - (out.real.length - 2) * 180) > 1e-6) out.warnings.push("ANGLE_SUM_MISMATCH");
-  if (useLen || angles.length) {
-    const a = adjustToLengths(out.real, useLen ? cons : [], angles);
-    out.adjust = { maxMove: a.maxMove, maxResidual: a.maxResidual, maxAngleResidual: a.maxAngleResidual, count: useLen ? cons.length : 0, angles: angles.length, code: a.code };
+  if (useLen || angles.length || lines.length) {
+    const a = adjustToLengths(out.real, useLen ? cons : [], angles, lines);
+    out.adjust = { maxMove: a.maxMove, maxResidual: a.maxResidual, maxAngleResidual: a.maxAngleResidual, count: useLen ? cons.length : 0, angles: angles.length, lines: lines.length, code: a.code };
     if (a.code) out.warnings.push(a.code);
     if (validatePolygon(a.pts)) { out.adjust.code = "ADJUST_BROKE_SHAPE"; out.warnings.push("ADJUST_BROKE_SHAPE"); }
     else { out.real = a.pts; out.edgeLen = a.pts.map((p, i) => { const q = a.pts[(i + 1) % a.pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); }); }
