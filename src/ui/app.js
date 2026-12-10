@@ -277,7 +277,7 @@ function angleBulkHtml() {
   const k = S.w.vertices.filter((v) => Number.isFinite(v.angleDeg)).length;
   return `<h4>角度の補正</h4><p class="note">手でなぞると直角でも少しずれます。角度を指定した頂点は、その角度になるよう位置を直して求積します（画像の上の頂点は動きません）。${k ? `今 ${k} か所に指定しています。` : ""}</p>
    <div class="row"><button class="btn sm" data-act="angleBulk" data-v="90">90°に近い角（±${ANGLE_NEAR}°）をすべて90°に</button><button class="btn sm" data-act="angleBulk" data-v="all">すべての角を15°単位に</button>${k ? `<button class="btn sm" data-act="angleBulk" data-v="clear">指定をすべて外す</button>` : ""}</div>
-   <p class="note">離れた辺どうしが本当は一直線のとき（L字の内側の角から延びる線など）は、そろえると三斜がシンプルになります。${S.w.collinear?.length ? `今 ${S.w.collinear.length} 組をそろえています。` : ""}</p>
+   <p class="note">離れた辺どうしが本当は一直線のとき（L字の内側の角から延びる線など）は、そろえると三斜の三角形が少なくなります。${S.w.collinear?.length ? `今 ${S.w.collinear.length} 組をそろえています。` : ""}</p>
    <div class="row"><button class="btn sm" data-act="lineBulk" data-v="on">一直線に近い辺をそろえる</button>${S.w.collinear?.length ? `<button class="btn sm" data-act="lineBulk" data-v="off">そろえを外す</button>` : ""}</div>`;
 }
 const ANGLE_NEAR = 5; // 【想定】「90°に近い」とみなす差
@@ -331,8 +331,8 @@ function triHtml() {
   if (!C.sansha) return `<div class="msg warn">③で外周を閉じ、④で基準を入れると、三角形に分けて求積します</div>`;
   const rows = C.sansha.rows.map((r) => `<tr><td>${r.no}</td><td class="n">${cmText(r.bCm)}</td><td class="n">${cmText(r.hCm)}</td><td class="n">${cm2ToM2Text(r.double)}</td></tr>`).join("");
   const md = S.w.sanshaMode === "accurate" ? "accurate" : "simple";
-  return `<div class="row"><label>分け方</label><span class="seg"><button class="${md === "simple" ? "on" : ""}" data-act="sanshaMode" data-v="simple">シンプル</button><button class="${md === "accurate" ? "on" : ""}" data-act="sanshaMode" data-v="accurate">誤差が少ない</button></span></div>
-  <p class="note">${md === "simple" ? "三角形の数がいちばん少ない分け方です。底辺はいちばん長い辺にします。" : "底辺・高さを cm に丸めた面積が、座標から求めた面積にいちばん近くなるように、分け方と底辺を選びます。"}対角線（三角形の境目の線）をタップすると、もう一方の対角線に入れ替えます。</p>
+  return `<div class="row"><label>底辺</label><span class="seg"><button class="${md === "simple" ? "on" : ""}" data-act="sanshaMode" data-v="simple">長い辺を底辺</button><button class="${md === "accurate" ? "on" : ""}" data-act="sanshaMode" data-v="accurate">誤差が少ない底辺</button></span></div>
+  <p class="note">${md === "simple" ? "各三角形のいちばん長い辺（多くは対角線）を底辺にし、向かいの頂点から下ろした垂線を高さにします。" : "底辺と高さを cm に丸めた面積が、座標で求めた面積にいちばん近くなる辺を底辺にします（直角の三角形なら直角を挟む2辺）。"}三角形の数はできるだけ少なく分けます。対角線（三角形の境目の線）をタップすると、もう一方の対角線に入れ替えます。</p>
   <div class="row"><button class="btn sm" data-act="triReset" ${S.w.triangles ? "" : "disabled"}>自動分割に戻す</button><span class="note">座標で求めた面積との差 ${roundHalfUp(C.sansha.diff, 4)}㎡</span></div>
   <h4>三斜求積表</h4><div class="scroll"><table class="tbl num"><tr><th>No</th><th>底辺(m)</th><th>高さ(m)</th><th>倍面積(㎡)</th></tr>${rows}
   <tr class="sum"><td colspan="3">倍面積の合計</td><td class="n">${cm2ToM2Text(C.sansha.T)}</td></tr>
