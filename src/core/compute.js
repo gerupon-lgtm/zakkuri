@@ -5,6 +5,7 @@ import { triangulateFewest, triangulateAccurate, trisValid } from "./triangulate
 import { sansha } from "./sansha.js";
 import { adjustToLengths, interiorAngles, collinearCandidates } from "./adjust.js";
 import { truncateArea } from "./chimoku.js";
+import { coordAreaTable } from "../shared/coordarea.js";
 import { validatePolygon, area, segmentsIntersect } from "../shared/geometry.js";
 
 /** 辺の基準の2点を、今の頂点に合わせて解決する（頂点に付いた基準は頂点と一緒に動く） */
@@ -89,8 +90,19 @@ export function compute(work) {
   if (!(tris && trisValid(out.real, tris))) { out.trisReset = !!tris; tris = accurate ? triangulateAccurate(out.real) : triangulateFewest(out.real); }
   out.tris = tris;
   out.sansha = sansha(out.real, tris, { base: accurate ? "accurate" : "longest" });
-  out.chiseki = truncateArea(out.sansha.T, work.chimoku);
-  out.approxM2 = out.sansha.T / 20000;
+  // 座標法の求積表（F-022）: 辺の長さ（縮尺・入力した長さ・角度で調整した形）から求めた座標。点1を原点、X＝北（未指定なら画像の上）、Y＝東
+  let nv = out.northReal && Math.hypot(out.northReal.x, out.northReal.y) > 0 ? out.northReal : { x: 0, y: -1 };
+  { const L = Math.hypot(nv.x, nv.y); nv = { x: nv.x / L, y: nv.y / L }; }
+  const ev = { x: -nv.y, y: nv.x }, o = out.real[0];
+  out.coordTable = coordAreaTable(out.real.map((p) => { const dx = p.x - o.x, dy = p.y - o.y; return { X: dx * nv.x + dy * nv.y, Y: dx * ev.x + dy * ev.y }; }), out.real.map((_, i) => String(i + 1)));
+  out.areaMethod = work.drawing?.areaMethod === "coord" ? "coord" : "sansha"; // 既定は三斜
+  if (out.areaMethod === "coord") { // 倍面積（mm²）→ cm²（地積の端数処理は同じ関数。1cm²未満は切り捨て）
+    out.chiseki = truncateArea(Math.floor(out.coordTable.double / 100), work.chimoku);
+    out.approxM2 = out.coordTable.double / 2e6;
+  } else {
+    out.chiseki = truncateArea(out.sansha.T, work.chimoku);
+    out.approxM2 = out.sansha.T / 20000;
+  }
   if (areaRef && sc.method !== "area") {
     const base = out.chiseki.value ?? out.approxM2;
     out.compare = { diff: base - areaRef.valueM2, pct: (base - areaRef.valueM2) / areaRef.valueM2 * 100 };

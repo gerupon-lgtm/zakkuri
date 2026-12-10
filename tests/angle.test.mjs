@@ -79,3 +79,16 @@ test("自動でそろえる（alignLines）: 角を指定して alignLines を�
   w.sanshaMode = "accurate"; assert.equal(compute(w).tris.length, 4);
   w.vertices[5].x += 3; const c2 = compute(w); assert.equal(c2.tris.length, 4); // 3px（6cm）動かしてもそろう
 });
+
+test("座標法の求積（F-022）: 三斜と同じ形で、地積は座標の倍面積から。既定は三斜", async () => {
+  const { coordAreaTable } = await import("../src/shared/coordarea.js");
+  const s = 0.02, pts = [[0, 0], [5, 0], [5, 2], [8, 2], [8, 7], [5, 7], [5, 8], [0, 8]];
+  const w = { image: { width: 1000, height: 1000 }, rectify: { enabled: false }, closed: true, chimoku: "宅地", anisotropic: false, triangles: null,
+    vertices: pts.map(([x, y], i) => ({ id: `v${i}`, x: 50 + x / s, y: 50 + y / s })),
+    refs: { lengths: [{ id: "r0", v1: "v0", v2: "v1", lengthM: 5 }], area: { valueM2: null } }, drawing: {} };
+  const a = compute(w); assert.equal(a.areaMethod, "sansha");
+  w.drawing.areaMethod = "coord"; const c = compute(w);
+  assert.equal(c.areaMethod, "coord"); assert.equal(c.coordTable.double, 110000000); assert.equal(c.chiseki.text, "55.00");
+  assert.equal(c.coordTable.rows.reduce((s2, r) => s2 + r.prod, 0), c.coordTable.double);
+  assert.equal(coordAreaTable([{ X: 0, Y: 0 }, { X: 0, Y: 2 }, { X: 3, Y: 2 }]).double, 6000000);
+});

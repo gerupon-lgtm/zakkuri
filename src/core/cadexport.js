@@ -68,8 +68,9 @@ export function toDxf(work, C, drawingDen = 250) {
   for (const p of P) { g(0, "VERTEX"); g(8, LAYERS.outline); g(10, f3(p.x)); g(20, f3(p.y)); g(30, "0.0"); }
   g(0, "SEQEND"); g(8, LAYERS.outline);
   // 三斜の線と高さ
-  for (const d of innerEdges(P, C.tris)) line(LAYERS.diag, P[d.a], P[d.b]);
-  for (const r of C.sansha.rows) line(LAYERS.height, P[r.apex], T(r.foot));
+  const sanshaOn = C.areaMethod !== "coord"; // 座標法のときは三斜の線・番号を書き出さない
+  if (sanshaOn) for (const d of innerEdges(P, C.tris)) line(LAYERS.diag, P[d.a], P[d.b]);
+  if (sanshaOn) for (const r of C.sansha.rows) line(LAYERS.height, P[r.apex], T(r.foot));
   // 辺の長さ（辺の中点の外側）・頂点番号・三角形番号
   const sgn = Math.sign(P.reduce((s, p, i) => { const q = P[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0)) || 1;
   P.forEach((a, i) => {
@@ -80,7 +81,7 @@ export function toDxf(work, C, drawingDen = 250) {
   });
   const cx = P.reduce((s, p) => s + p.x, 0) / n, cy = P.reduce((s, p) => s + p.y, 0) / n;
   P.forEach((p, i) => { const vx = p.x - cx, vy = p.y - cy, L = Math.hypot(vx, vy) || 1; text(LAYERS.no, { x: p.x + vx / L * th * 1.5, y: p.y + vy / L * th * 1.5 }, th * 0.9, String(i + 1)); });
-  for (const r of C.sansha.rows) { const c = r.tri.map((i) => P[i]).reduce((s, p) => ({ x: s.x + p.x / 3, y: s.y + p.y / 3 }), { x: 0, y: 0 }); text(LAYERS.no, c, th, `(${r.no})`); }
+  if (sanshaOn) for (const r of C.sansha.rows) { const c = r.tri.map((i) => P[i]).reduce((s, p) => ({ x: s.x + p.x / 3, y: s.y + p.y / 3 }), { x: 0, y: 0 }); text(LAYERS.no, c, th, `(${r.no})`); }
   // 文字（題名・面積・注意書き）: 図の下に置く
   const minY = Math.min(...P.map((p) => p.y)), minX = Math.min(...P.map((p) => p.x));
   const lines = [

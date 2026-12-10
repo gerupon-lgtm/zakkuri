@@ -1,6 +1,7 @@
 // ざっくり地積 試作α（ZC-0.1.x）。画面の状態管理・描画・操作
 import { APP_VERSION } from "../version.js";
 import { compute, resolveRef } from "../core/compute.js";
+import { mmText, mm2Text } from "../shared/coordarea.js";
 import { snapAngle, collinearCandidates } from "../core/adjust.js";
 import { flip, diagonals, innerEdges } from "../core/triangulate.js";
 import { CHIMOKU } from "../core/chimoku.js";
@@ -27,7 +28,7 @@ const $app = document.getElementById("app");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const uid = () => crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
 const num = (v) => (v === "" || v == null ? NaN : Number(String(v).replace(/[０-９．－]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/,/g, "")));
-const TABS = [["load", "①読込"], ["rect", "②補正"], ["vert", "③頂点"], ["ref", "④基準"], ["tri", "⑤分割"], ["info", "⑥図面"]];
+const TABS = [["load", "①読込"], ["rect", "②補正"], ["vert", "③頂点"], ["ref", "④基準"], ["tri", "⑤求積"], ["info", "⑥図面"]];
 const ICON = {
   cal: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>`,
   fit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>`,
@@ -305,7 +306,7 @@ function refHtml() {
   <div class="row"><span class="seg"><button class="${w.lengthMode !== "input" ? "on" : ""}" data-act="lenMode" data-v="image">画像から求めた長さ</button><button class="${w.lengthMode === "input" ? "on" : ""}" data-act="lenMode" data-v="input" ${C.adjustable ? "" : "disabled"}>入力した長さ</button></span></div>
   <p class="note">${w.lengthMode === "input" ? "入力した辺（対角線も含む）の長さどおりになるように、頂点の位置を調整して求積します。入力していない辺や角度は、画像の形にできるだけ近く保ちます。" : "入力した長さは縮尺を決めるのに使い、面積は画像の上の頂点の位置から求めます。"}${C.adjustable ? "" : "（頂点どうしの長さを入力すると選べます）"}</p>
   ${resultHtml()}
-  <div class="row"><button class="btn primary" data-tab="tri" ${C.sansha ? "" : "disabled"}>次へ（分割）</button></div>`;
+  <div class="row"><button class="btn primary" data-tab="tri" ${C.sansha ? "" : "disabled"}>次へ（求積）</button></div>`;
 }
 const fmtPct = (p) => `${p >= 0 ? "+" : ""}${roundHalfUp(p, 1).toFixed(1)}%`;
 const isEdge = (a, b) => { const i = idxOf(a), j = idxOf(b), n = S.w.vertices.length; return S.w.closed && i >= 0 && j >= 0 && ((i + 1) % n === j || (j + 1) % n === i); };
@@ -331,8 +332,18 @@ function triHtml() {
   const C = S.C;
   if (!C.sansha) return `<div class="msg warn">③で外周を閉じ、④で基準を入れると、三角形に分けて求積します</div>`;
   const rows = C.sansha.rows.map((r) => `<tr><td>${r.no}</td><td class="n">${cmText(r.bCm)}</td><td class="n">${cmText(r.hCm)}</td><td class="n">${cm2ToM2Text(r.double)}</td></tr>`).join("");
-  const md = S.w.sanshaMode === "accurate" ? "accurate" : "simple";
-  return `<div class="row"><label>底辺</label><span class="seg"><button class="${md === "simple" ? "on" : ""}" data-act="sanshaMode" data-v="simple">長い辺を底辺</button><button class="${md === "accurate" ? "on" : ""}" data-act="sanshaMode" data-v="accurate">誤差が少ない底辺</button></span></div>
+  const md = S.w.sanshaMode === "accurate" ? "accurate" : "simple", am = C.areaMethod;
+  const methodRow = `<div class="row"><label>求積方法</label><span class="seg"><button class="${am === "sansha" ? "on" : ""}" data-act="areaMethod" data-v="sansha">三斜</button><button class="${am === "coord" ? "on" : ""}" data-act="areaMethod" data-v="coord">座標法</button></span></div>`;
+  const tail = `${!C.chiseki.text ? `<div class="note">${MSG.CHIMOKU_REQUIRED}</div>` : ""}
+  ${S.w.refs.area.valueM2 ? `<div class="row">公簿面積 <b>${esc(S.w.refs.area.valueM2)}㎡</b>${C.compare ? `　差 ${C.compare.diff >= 0 ? "+" : ""}${formatArea(C.compare.diff)}㎡（${fmtPct(C.compare.pct)}）` : "（面積基準のため差は出しません）"}</div>` : ""}
+  <div class="row"><button class="btn primary" data-tab="info">次へ（図面）</button></div>`;
+  if (am === "coord") { const T = C.coordTable;
+    return methodRow + `<p class="note">頂点の座標から面積を求めます。座標は、辺の長さ（縮尺、入力した長さ・指定した角度で調整した形）から求めたもので、測量した座標ではありません。点1を原点、X＝北（北を指定していなければ画像の上）、Y＝東。図面には三斜の線を描かず、右の欄に座標求積表を載せます。</p>
+  <h4>座標求積表</h4><div class="scroll"><table class="tbl num"><tr><th>点</th><th>X(m)</th><th>Y(m)</th><th>${T.dYLabel}</th><th>X×左(㎡)</th></tr>${T.rows.map((r) => `<tr><td>${esc(r.name)}</td><td class="n">${mmText(r.X)}</td><td class="n">${mmText(r.Y)}</td><td class="n">${mmText(r.dY)}</td><td class="n">${mm2Text(r.prod)}</td></tr>`).join("")}
+  <tr class="sum"><td colspan="4">倍面積</td><td class="n">${mm2Text(T.double)}</td></tr>
+  <tr class="sum"><td colspan="4">面積（÷2）</td><td class="n">${mm2Text(Math.floor(T.double / 2))}${T.double % 2 ? "5" : ""}</td></tr>
+  <tr class="sum"><td colspan="4">地積（${esc(S.w.chimoku || "地目未選択")}）</td><td class="n"><b>${C.chiseki.text ? C.chiseki.text + "㎡" : "—"}</b></td></tr></table></div>` + tail; }
+  return methodRow + `<div class="row"><label>底辺</label><span class="seg"><button class="${md === "simple" ? "on" : ""}" data-act="sanshaMode" data-v="simple">長い辺を底辺</button><button class="${md === "accurate" ? "on" : ""}" data-act="sanshaMode" data-v="accurate">誤差が少ない底辺</button></span></div>
   <p class="note">${md === "simple" ? "各三角形のいちばん長い辺（多くは対角線）を底辺にし、向かいの頂点から下ろした垂線を高さにします。" : "底辺と高さを cm に丸めた面積が、座標で求めた面積にいちばん近くなる辺を底辺にします（直角の三角形なら直角を挟む2辺）。"}三角形の数はできるだけ少なく分けます。対角線（三角形の境目の線）をタップすると、もう一方の対角線に入れ替えます。</p>
   <div class="row"><button class="btn sm" data-act="triReset" ${S.w.triangles ? "" : "disabled"}>自動分割に戻す</button><span class="note">座標で求めた面積との差 ${roundHalfUp(C.sansha.diff, 4)}㎡</span></div>
   <h4>三斜求積表</h4><div class="scroll"><table class="tbl num"><tr><th>No</th><th>底辺(m)</th><th>高さ(m)</th><th>倍面積(㎡)</th></tr>${rows}
@@ -462,7 +473,7 @@ function drawSvg() {
   if (S.tab !== "rect") {
     const V = w.vertices, n = V.length;
     // 三角形の分割（三斜の線と高さ）
-    if (C.tris && C.sansha && (S.tab === "tri" || S.tab === "ref")) {
+    if (C.tris && C.sansha && C.areaMethod !== "coord" && (S.tab === "tri" || S.tab === "ref")) {
       for (const d of innerEdges(V, C.tris)) g += line(V[d.a], V[d.b], `stroke="#2f6fde" stroke-width="${S.tab === "tri" ? 2.5 : 1.5}" stroke-dasharray="7 5"`);
       if (S.tab === "tri") for (const r of C.sansha.rows) {
         const foot = C.R.unmap({ x: r.foot.x / C.scale.sx, y: r.foot.y / C.scale.sy });
@@ -585,7 +596,7 @@ async function onTap(x, y) {
     return edit((w) => { w.refs.lengths.push({ id: uid(), p1: { x: a.x, y: a.y }, p2: { x: b.x, y: b.y }, v1: a.vid ?? null, v2: b.vid ?? null, lengthM: roundHalfUp(L, 3) }); });
   }
   if (S.tab === "tri") {
-    const C = S.C; if (!C.tris) return;
+    const C = S.C; if (!C.tris || C.areaMethod === "coord") return;
     let best = null; const V = w.vertices;
     for (const d of diagonals(C.tris, V.length)) { const a = toScr(V[d.a]), b = toScr(V[d.b]); const dd = distSeg({ x, y }, a, b); if (dd < 18 && (!best || dd < best.dd)) best = { ...d, dd }; }
     if (!best) { S.msg = { text: MSG.FLIP_NOT_DIAGONAL }; return render(); }
@@ -657,6 +668,7 @@ $app.addEventListener("click", async (e) => {
     case "toolCancel": S.tool = null; S.pick = []; S.panelMin = false; return render();
     case "refDel": return edit((w) => { w.refs.lengths = w.refs.lengths.filter((r) => r.id !== t.dataset.id); });
     case "lenMode": S.msg = null; return edit((w) => { w.lengthMode = t.dataset.v; w.triangles = null; });
+    case "areaMethod": { const v = t.dataset.v; return edit((w) => { if (v === "coord") w.drawing.areaMethod = "coord"; else delete w.drawing.areaMethod; }); }
     case "triReset": S.msg = null; return edit((w) => { w.triangles = null; });
     case "sanshaMode": { const v = t.dataset.v; S.msg = null; return edit((w) => { w.sanshaMode = v; w.triangles = null; }); } // モードを変えたら、そのモードの自動の分け方から
     case "preview": S.busy = null; S.view = "preview"; if (!w.drawing.createdDate) w.drawing.createdDate = todayJst(); await prepareBg(); return render();
