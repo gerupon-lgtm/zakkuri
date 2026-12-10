@@ -46,8 +46,8 @@ test("T-102: DXF（R12）を読み戻すと、外周が閉じた線で面積が�
   const outline = r.polylines.filter((p) => p.layer === LAYERS.outline);
   assert.equal(outline.length, 1); assert.ok(outline[0].closed); assert.equal(outline[0].pts.length, 6);
   assert.ok(Math.abs(area(outline[0].pts) - 450) < 0.01); // 座標をmmで丸めた分の差だけ
-  assert.equal(r.polylines.filter((p) => p.layer === LAYERS.diag).length, 3);  // 6角形の対角線は3本
-  assert.equal(r.polylines.filter((p) => p.layer === LAYERS.height).length, 4); // 三角形4つの高さ
+  assert.equal(r.polylines.filter((p) => p.layer === LAYERS.diag).length, 3);  // 三斜の線: 頂点を通る対角線1本と、そこから分かれる2本
+  assert.equal(r.polylines.filter((p) => p.layer === LAYERS.height).length, C.tris.length); // 三角形ごとの高さ
   assert.equal(r.unitHint, "m");
   assert.ok(text.includes("AC1009") && text.includes("ANSI_932") && text.includes("測量成果ではありません"));
   assert.match(r.warnings.join(), /TEXT/); // 文字は TEXT で書いている

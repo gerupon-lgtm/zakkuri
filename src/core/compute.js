@@ -1,9 +1,9 @@
 // 入力（作業データ）から、補正・縮尺・分割・三斜求積までを毎回計算し直す（計算結果は保存しない）。DOMに触らない
 import { buildRectify, mmPerPx } from "./homography.js";
 import { estimateScale, paperScaleDenominator } from "./scale.js";
-import { triangulate, trisValid } from "./triangulate.js";
+import { triangulateFewest, triangulateAccurate, trisValid } from "./triangulate.js";
 import { sansha } from "./sansha.js";
-import { adjustToLengths } from "./adjust.js";
+import { adjustToLengths, interiorAngles } from "./adjust.js";
 import { truncateArea } from "./chimoku.js";
 import { validatePolygon, area, segmentsIntersect } from "../shared/geometry.js";
 
@@ -35,6 +35,7 @@ export function compute(work) {
   const closed = work.closed && V.length >= 3;
   out.polyCode = closed ? validatePolygon(V) : (work.vertices.length >= 3 ? null : "POLY_TOO_FEW");
   if (closed && out.polyCode === "POLY_SELF_INTERSECT") out.crossing = crossingEdges(V);
+  if (closed && !out.polyCode) out.anglesPx = interiorAngles(V); // 補正後の画像での内角（縮尺が出る前の目安）
   const polyOk = closed && !out.polyCode;
   const areaPx = polyOk ? area(V) : null;
 
@@ -56,12 +57,17 @@ export function compute(work) {
   if (!polyOk) return out;
 
   // 求積に使う長さ（F-019）: "input" なら、頂点どうしに入力した長さに合わせて頂点を調整する
+  // 角度の指定（F-020）: 頂点に内角を指定していれば、長さのモードによらず、その角度になるよう頂点を調整する
   const idx = new Map(work.vertices.map((v, i) => [v.id, i]));
   const cons = work.refs.lengths.filter((r) => r.v1 && r.v2 && idx.has(r.v1) && idx.has(r.v2) && r.v1 !== r.v2).map((r) => ({ i: idx.get(r.v1), j: idx.get(r.v2), L: r.lengthM }));
+  const angles = work.vertices.map((v, k) => (Number.isFinite(v.angleDeg) ? { k, deg: v.angleDeg } : null)).filter(Boolean);
+  out.anglesImg = interiorAngles(out.real); // 画像から求めた内角（調整する前）
   out.adjustable = cons.length > 0;
-  if (work.lengthMode === "input" && cons.length) {
-    const a = adjustToLengths(out.real, cons);
-    out.adjust = { maxMove: a.maxMove, maxResidual: a.maxResidual, count: cons.length, code: a.code };
+  const useLen = work.lengthMode === "input" && cons.length;
+  if (angles.length === out.real.length && Math.abs(angles.reduce((s, a) => s + a.deg, 0) - (out.real.length - 2) * 180) > 1e-6) out.warnings.push("ANGLE_SUM_MISMATCH");
+  if (useLen || angles.length) {
+    const a = adjustToLengths(out.real, useLen ? cons : [], angles);
+    out.adjust = { maxMove: a.maxMove, maxResidual: a.maxResidual, maxAngleResidual: a.maxAngleResidual, count: useLen ? cons.length : 0, angles: angles.length, code: a.code };
     if (a.code) out.warnings.push(a.code);
     if (validatePolygon(a.pts)) { out.adjust.code = "ADJUST_BROKE_SHAPE"; out.warnings.push("ADJUST_BROKE_SHAPE"); }
     else { out.real = a.pts; out.edgeLen = a.pts.map((p, i) => { const q = a.pts[(i + 1) % a.pts.length]; return Math.hypot(q.x - p.x, q.y - p.y); }); }
@@ -70,9 +76,11 @@ export function compute(work) {
   // 分割（保存した分け方が今の頂点で有効なら使う。無効なら自動分割に戻す）
   let tris = work.triangles;
   out.trisReset = false;
-  if (!(tris && trisValid(out.real, tris))) { out.trisReset = !!tris; tris = triangulate(out.real); }
+  // 三斜のモード（F-007）: simple（既定。三角形の数がいちばん少ない分け方、底辺はいちばん長い辺）・accurate（丸めの誤差が少ない分け方と底辺）
+  const accurate = work.sanshaMode === "accurate";
+  if (!(tris && trisValid(out.real, tris))) { out.trisReset = !!tris; tris = accurate ? triangulateAccurate(out.real) : triangulateFewest(out.real); }
   out.tris = tris;
-  out.sansha = sansha(out.real, tris);
+  out.sansha = sansha(out.real, tris, { base: accurate ? "accurate" : "longest" });
   out.chiseki = truncateArea(out.sansha.T, work.chimoku);
   out.approxM2 = out.sansha.T / 20000;
   if (areaRef && sc.method !== "area") {

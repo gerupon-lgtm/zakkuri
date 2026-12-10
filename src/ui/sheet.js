@@ -5,7 +5,7 @@ import { paperSize, selectDrawingScale } from "../shared/print.js";
 import { formatLength, formatArea, roundHalfUp } from "../shared/round.js";
 import { formatYmd } from "../shared/date.js";
 import { cmText, cm2ToM2Text } from "../core/sansha.js";
-import { diagonals } from "../core/triangulate.js";
+import { innerEdges } from "../core/triangulate.js";
 import { NOTICE } from "./messages.js";
 
 export const SCALES = [100, 150, 200, 250, 300, 400, 500, 600, 1000, 1500, 2000, 2500, 5000]; // L-07【想定】
@@ -56,7 +56,7 @@ export function buildSheet(work, C, bg = null) {
     g += `<g clip-path="url(#drawClip)"><image href="${bg.href}" width="${bg.w}" height="${bg.h}" preserveAspectRatio="none" opacity="0.35" transform="matrix(${m.map((v) => +v.toFixed(6)).join(" ")})"/></g>`;
   }
   // 三斜の線（対角線）と高さ
-  for (const dg of diagonals(C.tris, n)) g += `<line x1="${P[dg.a].x}" y1="${P[dg.a].y}" x2="${P[dg.b].x}" y2="${P[dg.b].y}" stroke="#000" stroke-width="0.25" stroke-dasharray="1.6 1"/>`;
+  for (const dg of innerEdges(P, C.tris)) g += `<line x1="${P[dg.a].x}" y1="${P[dg.a].y}" x2="${P[dg.b].x}" y2="${P[dg.b].y}" stroke="#000" stroke-width="0.25" stroke-dasharray="1.6 1"/>`;
   for (const r of C.sansha.rows) { const a = P[r.apex], f = T(r.foot); g += `<line x1="${a.x}" y1="${a.y}" x2="${f.x}" y2="${f.y}" stroke="#000" stroke-width="0.18" stroke-dasharray="0.6 0.6"/>`; }
   // 外周
   g += `<polygon points="${P.map((p) => `${p.x},${p.y}`).join(" ")}" fill="none" stroke="#000" stroke-width="0.6"/>`;

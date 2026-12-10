@@ -1,7 +1,8 @@
 // ざっくり地積 試作α（ZC-0.1.x）。画面の状態管理・描画・操作
 import { APP_VERSION } from "../version.js";
 import { compute, resolveRef } from "../core/compute.js";
-import { flip, diagonals } from "../core/triangulate.js";
+import { snapAngle } from "../core/adjust.js";
+import { flip, diagonals, innerEdges } from "../core/triangulate.js";
 import { CHIMOKU } from "../core/chimoku.js";
 import { cmText, cm2ToM2Text } from "../core/sansha.js";
 import { quadValid } from "../core/homography.js";
@@ -257,11 +258,27 @@ function vertHtml() {
   <div class="row"><b>頂点 ${n}個</b>${S.w.closed ? `<span class="badge">閉じています</span>` : ""}
    ${!S.w.closed && n >= 3 ? `<button class="btn sm primary" data-act="close">外周を閉じる</button>` : ""}${S.w.closed ? `<button class="btn sm" data-act="open">閉じを解除</button>` : ""}</div>
   ${S.w.closed && pc && pc !== "POLY_TOO_FEW" ? `<div class="msg err">${msgOf(pc)}</div>` : ""}
-  ${sel ? `<div class="selbox"><div class="row"><b>頂点${idxOf(sel) + 1}を選択中</b><button class="btn sm danger" data-act="vDel">削除</button><button class="btn sm" data-act="vIns">この後ろに追加</button><button class="btn sm" data-act="unsel">選択を外す</button></div>${nudgeHtml()}</div>` : nudgeHtml()}
+  ${sel ? `<div class="selbox"><div class="row"><b>頂点${idxOf(sel) + 1}を選択中</b><button class="btn sm danger" data-act="vDel">削除</button><button class="btn sm" data-act="vIns">この後ろに追加</button><button class="btn sm" data-act="unsel">選択を外す</button></div>${angleHtml(sel)}${nudgeHtml()}</div>` : nudgeHtml()}
+  ${S.w.closed && !pc ? angleBulkHtml() : ""}${S.C.warnings?.includes("ANGLE_SUM_MISMATCH") ? `<div class="msg warn">${MSG.ANGLE_SUM_MISMATCH}</div>` : ""}
   <h4>北の向き</h4><div class="row"><button class="btn sm ${S.tool === "north" ? "on" : ""}" data-act="north">${S.w.north ? "北を指定し直す" : "北を指定"}</button>${S.w.north ? `<button class="btn sm" data-act="northDel">北を消す</button>` : ""}</div>
   <p class="note">公図の方位記号に沿って、始点→北の順に2点をタップします。</p>
   <div class="row">${n ? `<button class="btn sm danger" data-act="vClear">頂点をすべて消す</button>` : ""}<button class="btn primary" data-tab="ref" ${S.w.closed ? "" : "disabled"}>次へ（基準）</button></div>`;
 }
+// 角度の指定（F-020）: 手でなぞった角を、15°単位の角度にそろえる
+const imgAngle = (i) => (S.C.anglesImg ?? S.C.anglesPx)?.[i];
+function angleHtml(id) {
+  if (!S.w.closed || S.C.polyCode) return "";
+  const i = idxOf(id), v = S.w.vertices[i], a = imgAngle(i); if (a == null) return "";
+  const near = snapAngle(a), opts = [...new Set([near - 15, near, near + 15].filter((d) => d > 0 && d < 360))];
+  return `<div class="row"><label>角度</label><span class="note">画像では ${roundHalfUp(a, 1).toFixed(1)}°</span></div>
+   <div class="row" style="gap:4px">${opts.map((d) => `<button class="btn sm ${v.angleDeg === d ? "on" : ""}" data-act="vAngle" data-v="${d}">${d}°</button>`).join("")}<button class="btn sm ${v.angleDeg == null ? "on" : ""}" data-act="vAngle" data-v="">指定なし</button></div>`;
+}
+function angleBulkHtml() {
+  const k = S.w.vertices.filter((v) => Number.isFinite(v.angleDeg)).length;
+  return `<h4>角度の補正</h4><p class="note">手でなぞると直角でも少しずれます。角度を指定した頂点は、その角度になるよう位置を直して求積します（画像の上の頂点は動きません）。${k ? `今 ${k} か所に指定しています。` : ""}</p>
+   <div class="row"><button class="btn sm" data-act="angleBulk" data-v="90">90°に近い角（±${ANGLE_NEAR}°）をすべて90°に</button><button class="btn sm" data-act="angleBulk" data-v="all">すべての角を15°単位に</button>${k ? `<button class="btn sm" data-act="angleBulk" data-v="clear">指定をすべて外す</button>` : ""}</div>`;
+}
+const ANGLE_NEAR = 5; // 【想定】「90°に近い」とみなす差
 // --- ④ 基準
 function refHtml() {
   const w = S.w, C = S.C, n = w.vertices.length;
@@ -295,8 +312,8 @@ function resultHtml() {
   if (sc.code) return `<div class="msg ${sc.code === "SCALE_NO_REFERENCE" ? "" : "err"}">${msgOf(sc.code)}</div>`;
   const methodText = sc.method === "area" ? "面積基準で縮尺を算出" : `辺の長さ（${sc.usedLengths}本）を基準に縮尺を算出`;
   const an = S.w.anisotropic ? (sc.aniso.ok ? `縦横別：横 ${(sc.sx * 1000).toFixed(3)} ／ 縦 ${(sc.sy * 1000).toFixed(3)} mm/px（比 ${fmtPct((sc.sx / sc.sy - 1) * 100)}）` : MSG.ANISO_INSUFFICIENT) : "";
-  const warn = C.warnings.filter((x) => ["ANISO_LARGE_RATIO", "ADJUST_INCONSISTENT", "ADJUST_BROKE_SHAPE"].includes(x)).map((x) => `<div class="msg warn">${MSG[x]}</div>`).join("");
-  const adj = C.adjust && !C.adjust.code ? `<div>求積：入力した長さ（${C.adjust.count}本）に合わせて頂点を調整（最大 ${roundHalfUp(C.adjust.maxMove * 100, 1).toFixed(1)}cm）</div>` : "";
+  const warn = C.warnings.filter((x) => ["ANISO_LARGE_RATIO", "ADJUST_INCONSISTENT", "ADJUST_BROKE_SHAPE", "ANGLE_SUM_MISMATCH"].includes(x)).map((x) => `<div class="msg warn">${MSG[x]}</div>`).join("");
+  const adj = C.adjust && !C.adjust.code ? `<div>求積：${[C.adjust.count ? `入力した長さ（${C.adjust.count}本）` : "", C.adjust.angles ? `指定した角度（${C.adjust.angles}か所）` : ""].filter(Boolean).join("と")}に合わせて頂点を調整（最大 ${roundHalfUp(C.adjust.maxMove * 100, 1).toFixed(1)}cm）</div>` : "";
   const areaRow = sc.refs.find((r) => r.kind === "area");
   return `<div class="result"><div><b>${methodText}</b></div>
    <div>公図の推定縮尺：${C.paperDen ? `約 1/${Math.round(C.paperDen)}` : "—（②で用紙を選ぶと表示）"}</div>
@@ -311,8 +328,10 @@ function triHtml() {
   const C = S.C;
   if (!C.sansha) return `<div class="msg warn">③で外周を閉じ、④で基準を入れると、三角形に分けて求積します</div>`;
   const rows = C.sansha.rows.map((r) => `<tr><td>${r.no}</td><td class="n">${cmText(r.bCm)}</td><td class="n">${cmText(r.hCm)}</td><td class="n">${cm2ToM2Text(r.double)}</td></tr>`).join("");
-  return `<p class="note">対角線（三角形の境目の線）をタップすると、もう一方の対角線に入れ替えます。</p>
-  <div class="row"><button class="btn sm" data-act="triReset" ${S.w.triangles ? "" : "disabled"}>自動分割に戻す</button></div>
+  const md = S.w.sanshaMode === "accurate" ? "accurate" : "simple";
+  return `<div class="row"><label>分け方</label><span class="seg"><button class="${md === "simple" ? "on" : ""}" data-act="sanshaMode" data-v="simple">シンプル</button><button class="${md === "accurate" ? "on" : ""}" data-act="sanshaMode" data-v="accurate">誤差が少ない</button></span></div>
+  <p class="note">${md === "simple" ? "三角形の数がいちばん少ない分け方です。底辺はいちばん長い辺にします。" : "底辺・高さを cm に丸めた面積が、座標から求めた面積にいちばん近くなるように、分け方と底辺を選びます。"}対角線（三角形の境目の線）をタップすると、もう一方の対角線に入れ替えます。</p>
+  <div class="row"><button class="btn sm" data-act="triReset" ${S.w.triangles ? "" : "disabled"}>自動分割に戻す</button><span class="note">座標で求めた面積との差 ${roundHalfUp(C.sansha.diff, 4)}㎡</span></div>
   <h4>三斜求積表</h4><div class="scroll"><table class="tbl num"><tr><th>No</th><th>底辺(m)</th><th>高さ(m)</th><th>倍面積(㎡)</th></tr>${rows}
   <tr class="sum"><td colspan="3">倍面積の合計</td><td class="n">${cm2ToM2Text(C.sansha.T)}</td></tr>
   <tr class="sum"><td colspan="3">面積（÷2）</td><td class="n">${cm2ToM2Text(Math.floor(C.sansha.T / 2))}${C.sansha.T % 2 ? "5" : ""}</td></tr>
@@ -441,7 +460,7 @@ function drawSvg() {
     const V = w.vertices, n = V.length;
     // 三角形の分割（三斜の線と高さ）
     if (C.tris && C.sansha && (S.tab === "tri" || S.tab === "ref")) {
-      for (const d of diagonals(C.tris, n)) g += line(V[d.a], V[d.b], `stroke="#2f6fde" stroke-width="${S.tab === "tri" ? 2.5 : 1.5}" stroke-dasharray="7 5"`);
+      for (const d of innerEdges(V, C.tris)) g += line(V[d.a], V[d.b], `stroke="#2f6fde" stroke-width="${S.tab === "tri" ? 2.5 : 1.5}" stroke-dasharray="7 5"`);
       if (S.tab === "tri") for (const r of C.sansha.rows) {
         const foot = C.R.unmap({ x: r.foot.x / C.scale.sx, y: r.foot.y / C.scale.sy });
         g += line(V[r.apex], foot, `stroke="#e07a1f" stroke-width="1.5" stroke-dasharray="3 3"`);
@@ -459,7 +478,8 @@ function drawSvg() {
         const has = w.refs.lengths.some((r) => (r.v1 === p.id && r.v2 === q.id) || (r.v1 === q.id && r.v2 === p.id));
         g += label({ x: m.x, y: m.y }, formatLength(C.edgeLen[i]), `fill="${has ? "#1d2430" : "#666"}" font-weight="${has ? 700 : 400}"`); });
       V.forEach((p, i) => { const q = toScr(p); const sel = S.sel?.kind === "v" && S.sel.id === p.id; const first = i === 0 && !w.closed && n >= 3;
-        g += `<circle cx="${q.x}" cy="${q.y}" r="${sel ? 9 : first ? 9 : 6}" fill="${sel ? "#2f6fde" : first ? "#fff" : "#c62828"}" stroke="${first ? "#c62828" : "#fff"}" stroke-width="2"/>` + label({ x: q.x + 12, y: q.y - 12 }, i + 1, `fill="#c62828" font-weight="700"`); });
+        g += `<circle cx="${q.x}" cy="${q.y}" r="${sel ? 9 : first ? 9 : 6}" fill="${sel ? "#2f6fde" : first ? "#fff" : "#c62828"}" stroke="${first ? "#c62828" : "#fff"}" stroke-width="2"/>` + label({ x: q.x + 12, y: q.y - 12 }, i + 1, `fill="#c62828" font-weight="700"`)
+          + (Number.isFinite(p.angleDeg) && w.closed ? label({ x: q.x - 14, y: q.y + 16 }, `${p.angleDeg}°`, `fill="#0b7a50" font-size="12" font-weight="700"`) : ""); });
     }
     // 2点の基準（辺以外）
     for (const r of w.refs.lengths) { if (r.v1 && r.v2 && isEdge(r.v1, r.v2)) continue; const p = resolveRef(w, r); if (!p) continue;
@@ -618,6 +638,13 @@ $app.addEventListener("click", async (e) => {
     case "unsel": S.sel = null; return render();
     case "vDel": { const id = S.sel.id; S.sel = null; return edit((w) => { w.vertices = w.vertices.filter((v) => v.id !== id); w.refs.lengths = w.refs.lengths.filter((r) => r.v1 !== id && r.v2 !== id); w.triangles = null; if (w.vertices.length < 3) w.closed = false; }); }
     case "vIns": S.insertAfter = S.sel.id; return render();
+    case "vAngle": { const id = S.sel.id, v = t.dataset.v; return edit((w) => { const x = w.vertices.find((q) => q.id === id); if (v === "") delete x.angleDeg; else x.angleDeg = Number(v); }); }
+    case "angleBulk": { const v = t.dataset.v, A = S.w.vertices.map((_, i) => imgAngle(i));
+      return edit((w) => w.vertices.forEach((x, i) => {
+        if (v === "clear") delete x.angleDeg;
+        else if (v === "90") { if (A[i] != null && Math.abs(A[i] - 90) <= ANGLE_NEAR) x.angleDeg = 90; }
+        else if (A[i] != null) x.angleDeg = snapAngle(A[i]);
+      })); }
     case "insCancel": S.insertAfter = null; return render();
     case "vClear": if (!(await modal("頂点をすべて消します。よろしいですか？"))) return; S.sel = null; return edit((w) => { w.vertices = []; w.closed = false; w.triangles = null; w.refs.lengths = w.refs.lengths.filter((r) => !r.v1 && !r.v2); });
     case "north": S.tool = "north"; S.pick = []; S.sel = null; S.msg = null; if (innerWidth < 900) S.panelMin = true; render(); return requestAnimationFrame(() => drawSvg());
@@ -627,6 +654,7 @@ $app.addEventListener("click", async (e) => {
     case "refDel": return edit((w) => { w.refs.lengths = w.refs.lengths.filter((r) => r.id !== t.dataset.id); });
     case "lenMode": S.msg = null; return edit((w) => { w.lengthMode = t.dataset.v; w.triangles = null; });
     case "triReset": S.msg = null; return edit((w) => { w.triangles = null; });
+    case "sanshaMode": { const v = t.dataset.v; S.msg = null; return edit((w) => { w.sanshaMode = v; w.triangles = null; }); } // モードを変えたら、そのモードの自動の分け方から
     case "preview": S.busy = null; S.view = "preview"; if (!w.drawing.createdDate) w.drawing.createdDate = todayJst(); await prepareBg(); return render();
     case "closePreview": S.view = "work"; S.tab = "info"; S.msg = null; render(); return requestAnimationFrame(fit);
     case "archive": await archiveCurrent(); return render();
@@ -715,3 +743,10 @@ if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) globalThis.__zk = { S,
   }
   render();
 })();
+
+// 数値の入力欄は、選んだら中身を全選択する（2026-12-11 発案者の指示。打ち直しやすくするため）。もう一度タップすると途中を直せる
+{ const isNum = (t) => t instanceof HTMLInputElement && t.id !== "dateText" && (t.type === "number" || t.inputMode === "decimal" || t.inputMode === "numeric");
+  let armed = null;
+  document.addEventListener("focusin", (e) => { const t = e.target; if (!isNum(t)) return; armed = t; t.select(); setTimeout(() => { if (document.activeElement === t) t.select(); }, 50); });
+  document.addEventListener("mouseup", (e) => { if (armed && e.target === armed) { e.preventDefault(); armed = null; } }); // クリックで選択が外れないように（パソコン）
+  document.addEventListener("focusout", () => { armed = null; }); }

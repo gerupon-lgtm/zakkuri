@@ -5,7 +5,7 @@
 //  - 点名は頂点の番号（1, 2, …）。区画名は地番（なければ「区画1」）
 //  - DXF は R12（AC1009）の ASCII 形式。単位は m。寸法は TEXT（文字）で書く。レイヤー名は英字
 import { cmText, cm2ToM2Text } from "./sansha.js";
-import { diagonals } from "./triangulate.js";
+import { innerEdges } from "./triangulate.js";
 
 export const ORIGIN = { X: 1000, Y: 1000 }; // 【想定】
 export const LAYERS = { outline: "ZK_OUTLINE", diag: "ZK_SANSHA", height: "ZK_HEIGHT", dim: "ZK_DIM", no: "ZK_NUMBER", text: "ZK_TEXT" }; // 【想定】
@@ -68,7 +68,7 @@ export function toDxf(work, C, drawingDen = 250) {
   for (const p of P) { g(0, "VERTEX"); g(8, LAYERS.outline); g(10, f3(p.x)); g(20, f3(p.y)); g(30, "0.0"); }
   g(0, "SEQEND"); g(8, LAYERS.outline);
   // 三斜の線と高さ
-  for (const d of diagonals(C.tris, n)) line(LAYERS.diag, P[d.a], P[d.b]);
+  for (const d of innerEdges(P, C.tris)) line(LAYERS.diag, P[d.a], P[d.b]);
   for (const r of C.sansha.rows) line(LAYERS.height, P[r.apex], T(r.foot));
   // 辺の長さ（辺の中点の外側）・頂点番号・三角形番号
   const sgn = Math.sign(P.reduce((s, p, i) => { const q = P[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0)) || 1;

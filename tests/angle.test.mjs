@@ -1,0 +1,49 @@
+// F-020 角度の指定と、F-007 三斜のモード（ZC-0.6.0）
+import test from "node:test";
+import assert from "node:assert/strict";
+import { adjustToLengths, interiorAngles, snapAngle } from "../src/core/adjust.js";
+import { compute } from "../src/core/compute.js";
+import { area } from "../src/shared/geometry.js";
+
+const P = (x, y) => ({ x, y });
+
+test("角度: 手でなぞってずれた長方形も、4つの角を90°に指定すると直角になる（1か所だけでもその角は90°）", () => {
+  const p0 = [P(0, 0), P(20.2, 0.3), P(20.0, 29.9), P(-0.1, 30.2)];
+  const r = adjustToLengths(p0, [], [0, 1, 2, 3].map((k) => ({ k, deg: 90 })));
+  assert.equal(r.code, undefined); interiorAngles(r.pts).forEach((a) => assert.ok(Math.abs(a - 90) < 0.01, `${a}`));
+  assert.ok(r.maxMove < 0.3);
+  const r1 = adjustToLengths(p0, [], [{ k: 1, deg: 90 }]); assert.ok(Math.abs(interiorAngles(r1.pts)[1] - 90) < 0.01);
+  const flipped = adjustToLengths(p0.map((p) => P(p.x, -p.y)), [], [{ k: 0, deg: 90 }]); // 向きが逆（画像の y は下向き）でも同じ
+  assert.ok(Math.abs(interiorAngles(flipped.pts)[0] - 90) < 0.01);
+  assert.equal(snapAngle(88.7), 90); assert.equal(snapAngle(133), 135); assert.equal(snapAngle(97.6), 105);
+});
+
+const base = (jit) => {
+  const s = 0.02, pts = [[0, 0], [5, 0], [5, 2], [8, 2], [8, 7], [5, 7], [5, 8], [0, 8]];
+  return { image: { width: 1000, height: 1000 }, rectify: { enabled: false }, closed: true, chimoku: "宅地", anisotropic: false, triangles: null,
+    vertices: pts.map(([x, y], i) => ({ id: `v${i}`, x: 50 + x / s + jit[i][0], y: 50 + y / s + jit[i][1] })),
+    refs: { lengths: [{ id: "r0", v1: "v0", v2: "v1", lengthM: 5 }, { id: "r1", v1: "v6", v2: "v7", lengthM: 5 }], area: { valueM2: null } }, drawing: {} };
+};
+const jit = [[0.4, -0.3], [0, 0.2], [-0.3, 0], [0.2, 0.3], [0, -0.4], [0.3, 0], [-0.2, 0.2], [0, 0]];
+
+test("compute: 角度を指定すると、画像の長さのモードでも直角になり、図面・面積に反映される。合計が合わない指定は警告", () => {
+  const w = base(jit);
+  const c0 = compute(w); assert.ok(c0.anglesImg.some((a) => Math.abs(a - 90) > 0.3));
+  w.vertices.forEach((v, i) => { if (Math.abs(c0.anglesImg[i] - 90) <= 5) v.angleDeg = 90; });
+  const c1 = compute(w);
+  assert.equal(c1.adjust.angles, 6); assert.equal(c1.adjust.code, undefined); // L字の内側の角（270°）2つは対象外
+  interiorAngles(c1.real).forEach((a, i) => { if (w.vertices[i].angleDeg === 90) assert.ok(Math.abs(a - 90) < 0.01); });
+  w.vertices.forEach((v, i) => { v.angleDeg = snapAngle(c0.anglesImg[i]); }); // 全部15°単位: 90×6＋270×2＝1080 で合う
+  const c2 = compute(w); assert.ok(!c2.warnings.includes("ANGLE_SUM_MISMATCH")); assert.equal(c2.adjust.code, undefined);
+  w.vertices[2].angleDeg = 255; // 合計が合わない
+  assert.ok(compute(w).warnings.includes("ANGLE_SUM_MISMATCH"));
+});
+
+test("compute: 三斜のモード。L字（直角）で「誤差が少ない」は直角の辺を底辺にして、座標の面積とほぼ同じ", () => {
+  const w = base(jit.map(() => [0, 0]));
+  w.refs.lengths = w.refs.lengths.slice(0, 1);
+  const s = compute(w); assert.equal(s.sansha.rows.length, 4); // 長方形ごとに2つ
+  w.sanshaMode = "accurate"; const a = compute(w);
+  assert.ok(Math.abs(a.sansha.diff) <= Math.abs(s.sansha.diff) + 1e-9);
+  assert.ok(Math.abs(a.sansha.T / 20000 - 55) < 0.005, `${a.sansha.T}`);
+});

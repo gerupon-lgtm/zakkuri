@@ -16,9 +16,10 @@ test("受入: スキャンの長方形・辺1本 → 600㎡（±2%）", () => {
   const c = compute(work(A["rect-scan.png"], { enabled: false }));
   within(c.approxM2, 600, 2); assert.equal(c.chiseki.text, "600.03"); // 三斜の丸め（底辺・高さをcmで四捨五入）による差
 });
-test("受入: L字形 → 450㎡（±2%）・三角形4つ", () => {
+test("受入: L字形 → 450㎡（±2%）・三角形3つ（ZC-0.6.0〜 シンプルの分け方）", () => {
   const c = compute(work(A["l-scan.png"], { enabled: false }));
-  within(c.approxM2, 450, 2); assert.equal(c.tris.length, 4);
+  // 合成画像では、内側の角の頂点がちょうど対角線の上に乗るため、三角形は3つで済む（耳切り法では4つ）
+  within(c.approxM2, 450, 2); assert.equal(c.tris.length, 3);
 });
 test("受入: 斜めに撮った長方形 → 補正して600㎡（±2%）。補正しないと外れる", () => {
   const a = A["rect-photo.png"];
