@@ -3,7 +3,7 @@ import { buildRectify, mmPerPx } from "./homography.js";
 import { estimateScale, paperScaleDenominator } from "./scale.js";
 import { triangulateFewest, triangulateAccurate, trisValid } from "./triangulate.js";
 import { sansha } from "./sansha.js";
-import { adjustToLengths, interiorAngles } from "./adjust.js";
+import { adjustToLengths, interiorAngles, collinearCandidates } from "./adjust.js";
 import { truncateArea } from "./chimoku.js";
 import { validatePolygon, area, segmentsIntersect } from "../shared/geometry.js";
 
@@ -63,6 +63,12 @@ export function compute(work) {
   const angles = work.vertices.map((v, k) => (Number.isFinite(v.angleDeg) ? { k, deg: v.angleDeg } : null)).filter(Boolean);
   // 一直線にそろえる辺の組（F-021）。頂点のidで持つ（頂点を足しても崩れないように）
   const lines = (work.collinear ?? []).map((c) => ({ a: idx.get(c[0]), b: idx.get(c[1]), c: idx.get(c[2]), d: idx.get(c[3]) })).filter((l) => [l.a, l.b, l.c, l.d].every((v) => v != null));
+  // 自動でそろえる（alignLines）: 長さ・角度に合わせた形で、一直線に近い辺の組を毎回探す（頂点を動かしても追従する）
+  if (work.alignLines) {
+    const pre = (work.lengthMode === "input" && cons.length) || angles.length ? adjustToLengths(out.real, work.lengthMode === "input" ? cons : [], angles).pts : out.real;
+    for (const c of collinearCandidates(pre)) if (!lines.some((l) => l.a === c.a && l.c === c.c)) lines.push(c);
+  }
+  out.lines = lines.map((l) => ({ ...l }));
   out.anglesImg = interiorAngles(out.real); // 画像から求めた内角（調整する前）
   out.adjustable = cons.length > 0;
   const useLen = work.lengthMode === "input" && cons.length;

@@ -1,6 +1,6 @@
 // ざっくり地積の Service Worker（F-016。サクズの sw.js と同じ作り: 版ごとの事前キャッシュ）
 // このファイルは scripts/make-sw.mjs で作る（手で書き換えない）
-const VERSION = "ZC-0.6.2"; // src/version.js と同じ値（scripts/check-version.mjs で確認）
+const VERSION = "ZC-0.6.3"; // src/version.js と同じ値（scripts/check-version.mjs で確認）
 const CACHE = `zakkuri-${VERSION}`;
 const FILES = [
   "./",

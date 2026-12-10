@@ -274,11 +274,12 @@ function angleHtml(id) {
    <div class="row" style="gap:4px">${opts.map((d) => `<button class="btn sm ${v.angleDeg === d ? "on" : ""}" data-act="vAngle" data-v="${d}">${d}°</button>`).join("")}<button class="btn sm ${v.angleDeg == null ? "on" : ""}" data-act="vAngle" data-v="">指定なし</button></div>`;
 }
 function angleBulkHtml() {
+  const on = !!(S.w.alignLines || S.w.collinear?.length);
   const k = S.w.vertices.filter((v) => Number.isFinite(v.angleDeg)).length;
   return `<h4>角度の補正</h4><p class="note">手でなぞると直角でも少しずれます。角度を指定した頂点は、その角度になるよう位置を直して求積します（画像の上の頂点は動きません）。${k ? `今 ${k} か所に指定しています。` : ""}</p>
    <div class="row"><button class="btn sm" data-act="angleBulk" data-v="90">90°に近い角（±${ANGLE_NEAR}°）をすべて90°に</button><button class="btn sm" data-act="angleBulk" data-v="all">すべての角を15°単位に</button>${k ? `<button class="btn sm" data-act="angleBulk" data-v="clear">指定をすべて外す</button>` : ""}</div>
-   <p class="note">離れた辺どうしが本当は一直線のとき（L字の内側の角から延びる線など）は、そろえると三斜の三角形が少なくなります。${S.w.collinear?.length ? `今 ${S.w.collinear.length} 組をそろえています。` : ""}</p>
-   <div class="row"><button class="btn sm" data-act="lineBulk" data-v="on">一直線に近い辺をそろえる</button>${S.w.collinear?.length ? `<button class="btn sm" data-act="lineBulk" data-v="off">そろえを外す</button>` : ""}</div>`;
+   <p class="note">離れた辺どうしが本当は一直線のとき（L字の内側の角から延びる線など）は、そろえると三斜の三角形が少なくなります。角をまとめて指定すると、自動でそろえます。${on ? `今 ${S.C.lines?.length ?? 0} 組をそろえています${S.C.lines?.length ? `（${S.C.lines.map((x) => `辺${x.a + 1}–${x.b + 1} と 辺${x.c + 1}–${x.d + 1}`).join("、")}）` : ""}。` : ""}</p>
+   <div class="row"><span class="seg"><button class="${on ? "on" : ""}" data-act="lineBulk" data-v="on">一直線にそろえる</button><button class="${on ? "" : "on"}" data-act="lineBulk" data-v="off">そろえない</button></span></div>`;
 }
 const ANGLE_NEAR = 5; // 【想定】「90°に近い」とみなす差
 // --- ④ 基準
@@ -641,19 +642,13 @@ $app.addEventListener("click", async (e) => {
     case "vDel": { const id = S.sel.id; S.sel = null; return edit((w) => { w.vertices = w.vertices.filter((v) => v.id !== id); w.refs.lengths = w.refs.lengths.filter((r) => r.v1 !== id && r.v2 !== id); w.triangles = null; if (w.vertices.length < 3) w.closed = false; }); }
     case "vIns": S.insertAfter = S.sel.id; return render();
     case "vAngle": { const id = S.sel.id, v = t.dataset.v; return edit((w) => { const x = w.vertices.find((q) => q.id === id); if (v === "") delete x.angleDeg; else x.angleDeg = Number(v); }); }
-    case "lineBulk": {
-      if (t.dataset.v === "off") return edit((w) => { delete w.collinear; });
-      const P = S.C.real; if (!P) { S.msg = { text: "④で辺の長さか面積を入れて縮尺が出てから使えます" }; return render(); }
-      const ids = S.w.vertices.map((v) => v.id), c = collinearCandidates(P);
-      if (!c.length) { S.msg = { text: "一直線に近い辺の組は見つかりませんでした" }; return render(); }
-      S.msg = { text: `${c.length} 組の辺を一直線にそろえました（${c.map((x) => `辺${x.a + 1}–${x.b + 1} と 辺${x.c + 1}–${x.d + 1}`).join("、")}）` };
-      return edit((w) => { w.collinear = c.map((x) => [ids[x.a], ids[x.b], ids[x.c], ids[x.d]]); }); }
+    case "lineBulk": { const on = t.dataset.v === "on"; return edit((w) => { delete w.collinear; if (on) w.alignLines = true; else delete w.alignLines; }); }
     case "angleBulk": { const v = t.dataset.v, A = S.w.vertices.map((_, i) => imgAngle(i));
-      return edit((w) => w.vertices.forEach((x, i) => {
+      return edit((w) => { w.vertices.forEach((x, i) => {
         if (v === "clear") delete x.angleDeg;
         else if (v === "90") { if (A[i] != null && Math.abs(A[i] - 90) <= ANGLE_NEAR) x.angleDeg = 90; }
         else if (A[i] != null) x.angleDeg = snapAngle(A[i]);
-      })); }
+      }); if (v !== "clear") w.alignLines = true; }); } // 角をまとめて指定したら、一直線の辺も自動でそろえる
     case "insCancel": S.insertAfter = null; return render();
     case "vClear": if (!(await modal("頂点をすべて消します。よろしいですか？"))) return; S.sel = null; return edit((w) => { w.vertices = []; w.closed = false; w.triangles = null; w.refs.lengths = w.refs.lengths.filter((r) => !r.v1 && !r.v2); });
     case "north": S.tool = "north"; S.pick = []; S.sel = null; S.msg = null; if (innerWidth < 900) S.panelMin = true; render(); return requestAnimationFrame(() => drawSvg());

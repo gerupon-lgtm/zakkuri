@@ -67,3 +67,15 @@ test("一直線にそろえる（F-021）: なぞってずれたL字（長方形
   // 細い長方形の向かい合う辺（向きが逆）は候補にしない
   assert.equal(collinearCandidates([[0, 0], [10, 0], [10, 0.2], [0, 0.2]].map(([x, y]) => ({ x, y }))).length, 0);
 });
+
+test("自動でそろえる（alignLines）: 角を指定して alignLines を入れると、保存した組がなくても一直線の辺をそろえ、4つに分かれる。頂点を動かしても追従", () => {
+  const s = 0.02, pts = [[0, 0], [5, 0], [5, 2], [8, 2], [8, 7], [5, 7], [5, 8], [0, 8]];
+  const jit = [[2, -1], [1, 2], [-2, 1], [2, 2], [0, -2], [3, 0], [-2, 2], [1, 1]];
+  const w = { image: { width: 1000, height: 1000 }, rectify: { enabled: false }, closed: true, chimoku: "宅地", anisotropic: false, triangles: null,
+    vertices: pts.map(([x, y], i) => ({ id: `v${i}`, x: 50 + x / s + jit[i][0], y: 50 + y / s + jit[i][1] })),
+    refs: { lengths: [{ id: "r0", v1: "v0", v2: "v1", lengthM: 5 }], area: { valueM2: null } }, drawing: {} };
+  const c0 = compute(w); w.vertices.forEach((v, i) => { v.angleDeg = snapAngle(c0.anglesImg[i]); }); w.alignLines = true;
+  const c1 = compute(w); assert.equal(c1.lines.length, 1); assert.equal(c1.tris.length, 4);
+  w.sanshaMode = "accurate"; assert.equal(compute(w).tris.length, 4);
+  w.vertices[5].x += 3; const c2 = compute(w); assert.equal(c2.tris.length, 4); // 3px（6cm）動かしてもそろう
+});
